@@ -51,7 +51,8 @@ You need Java 21, Maven, Node 20 and PostgreSQL.
 |---|---|
 | `DATABASE_URL` | JDBC address of the database |
 | `DATABASE_USERNAME`, `DATABASE_PASSWORD` | Database login |
-| `JWT_SECRET` | Key that signs login tokens, at least 32 characters. **Always set your own outside local use** |
+| `JWT_SECRET` | Key that signs login tokens, at least 32 characters. If it is empty, a random key is made at each start, so everyone is logged out on a restart |
+| `CORS_ALLOWED_ORIGINS` | Website addresses allowed to call the API, separated by commas. The default is the local frontend |
 | `VITE_API_BASE_URL` | Backend address used by the frontend |
 
 The demo logins are in `backend/src/main/resources/db/migration/V2__seed_data.sql`. They are for local use only.
@@ -65,12 +66,12 @@ cd backend
 mvn test
 ```
 
-There are 12 unit tests for `WorkOrderService`. They cover illegal steps, role rules, assignment, part stock, and a site that belongs to another customer.
+There are 15 unit tests for `WorkOrderService`. They cover illegal steps, role rules, assignment, part stock, who may log parts and time, and a site that belongs to another customer.
+
+`backend/smoke-test.sh` checks the running app with a real database. It logs in, creates ten jobs at the same moment and checks that every code is different, then has several requests take the last part at once and checks that only one succeeds. GitHub runs both on every push.
 
 ## Next steps
 
-- Check the assigned technician when parts and time are logged, as status changes already do
-- Lock the stock row so two people can't take the last part at the same moment
-- Create job codes from a database sequence
-- Limit which websites can call the API
-- Add API and database tests
+- Test the API's error cases, not only the main path
+- Test the frontend
+- Count late jobs in the database instead of loading every job

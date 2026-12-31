@@ -3,24 +3,34 @@ package com.zidio.keystone.security;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.function.Function;
 
 @Component
 public class JwtUtil {
 
-    @Value("${app.jwt.secret}")
-    private String secret;
+    private static final Logger log = LoggerFactory.getLogger(JwtUtil.class);
 
-    @Value("${app.jwt.expiration-ms}")
-    private long expirationMs;
+    private final SecretKey key;
+    private final long expirationMs;
 
-    private SecretKey key() {
-        return Keys.hmacShaKeyFor(secret.getBytes());
+    public JwtUtil(@Value("${app.jwt.secret}") String secret,
+                   @Value("${app.jwt.expiration-ms}") long expirationMs) {
+        if (secret.isBlank()) {
+            // Never fall back to a key that is written in the repository: anyone could sign tokens with it
+            log.warn("JWT_SECRET is not set. Using a random key, so everyone is logged out when the app restarts.");
+            this.key = Jwts.SIG.HS256.key().build();
+        } else {
+            this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        }
+        this.expirationMs = expirationMs;
     }
 
     public String generateToken(String email, String role) {
@@ -31,7 +41,7 @@ public class JwtUtil {
                 .claim("role", role)
                 .issuedAt(now)
                 .expiration(expiry)
-                .signWith(key())
+                .signWith(key)
                 .compact();
     }
 
@@ -57,7 +67,7 @@ public class JwtUtil {
     }
 
     private <T> T extractClaim(String token, Function<Claims, T> resolver) {
-        Claims claims = Jwts.parser().verifyWith(key()).build()
+        Claims claims = Jwts.parser().verifyWith(key).build()
                 .parseSignedClaims(token).getPayload();
         return resolver.apply(claims);
     }

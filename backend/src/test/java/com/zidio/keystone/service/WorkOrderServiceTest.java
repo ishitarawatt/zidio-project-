@@ -90,7 +90,8 @@ class WorkOrderServiceTest {
         var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + u.getRole().name()));
         var auth = new UsernamePasswordAuthenticationToken(u.getEmail(), null, authorities);
         SecurityContextHolder.getContext().setAuthentication(auth);
-        when(userRepository.findByEmail(u.getEmail())).thenReturn(Optional.of(u));
+        // lenient: some paths decide on the role alone and never load the user
+        lenient().when(userRepository.findByEmail(u.getEmail())).thenReturn(Optional.of(u));
     }
 
     // ---------- lifecycle: illegal transitions ----------
@@ -241,7 +242,9 @@ class WorkOrderServiceTest {
         part.setStockQty(10);
 
         when(workOrderRepository.findById(100L)).thenReturn(Optional.of(wo));
-        when(partRepository.findById(5L)).thenReturn(Optional.of(part));
+        when(partRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(part));
+
+        authenticateAs(user(1L, "manager@keystone.demo", Role.MANAGER));
 
         workOrderService.logPartUsage(100L, 5L, 3);
 
@@ -259,7 +262,9 @@ class WorkOrderServiceTest {
         part.setStockQty(2);
 
         when(workOrderRepository.findById(100L)).thenReturn(Optional.of(wo));
-        when(partRepository.findById(5L)).thenReturn(Optional.of(part));
+        when(partRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(part));
+
+        authenticateAs(user(1L, "manager@keystone.demo", Role.MANAGER));
 
         ApiException ex = assertThrows(ApiException.class,
                 () -> workOrderService.logPartUsage(100L, 5L, 5));
@@ -267,6 +272,49 @@ class WorkOrderServiceTest {
         assertEquals(HttpStatus.CONFLICT, ex.getStatus());
         assertEquals(2, part.getStockQty(), "Stock must not change when the operation is rejected");
         verify(partUsageRepository, never()).save(any());
+    }
+
+    @Test
+    void logPartUsage_rejectsTechnicianWhoIsNotTheAssignee() {
+        User assignedTech = user(3L, "technician@keystone.demo", Role.TECHNICIAN);
+        WorkOrder wo = workOrder(WorkOrderStatus.IN_PROGRESS, assignedTech);
+        when(workOrderRepository.findById(100L)).thenReturn(Optional.of(wo));
+
+        authenticateAs(user(4L, "other-technician@keystone.demo", Role.TECHNICIAN));
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> workOrderService.logPartUsage(100L, 5L, 1));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+        verifyNoInteractions(partRepository, partUsageRepository);
+    }
+
+    @Test
+    void logTime_rejectsTechnicianWhoIsNotTheAssignee() {
+        User assignedTech = user(3L, "technician@keystone.demo", Role.TECHNICIAN);
+        WorkOrder wo = workOrder(WorkOrderStatus.IN_PROGRESS, assignedTech);
+        when(workOrderRepository.findById(100L)).thenReturn(Optional.of(wo));
+
+        authenticateAs(user(4L, "other-technician@keystone.demo", Role.TECHNICIAN));
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> workOrderService.logTime(100L, 30, "Not my job"));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+        verifyNoInteractions(timeLogRepository);
+    }
+
+    @Test
+    void logTime_allowsTheAssignedTechnician() {
+        User technician = user(3L, "technician@keystone.demo", Role.TECHNICIAN);
+        WorkOrder wo = workOrder(WorkOrderStatus.IN_PROGRESS, technician);
+        when(workOrderRepository.findById(100L)).thenReturn(Optional.of(wo));
+
+        authenticateAs(technician);
+
+        workOrderService.logTime(100L, 45, "Replaced filter");
+
+        verify(timeLogRepository).save(argThat(t -> t.getMinutes() == 45));
     }
 
     // ---------- data integrity on create ----------

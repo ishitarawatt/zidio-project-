@@ -158,11 +158,8 @@ public class WorkOrderService {
         }
 
         if ((toStatus == WorkOrderStatus.IN_PROGRESS || toStatus == WorkOrderStatus.ON_HOLD
-                || toStatus == WorkOrderStatus.COMPLETED) && !currentUserHasAnyRole(Set.of(Role.MANAGER))) {
-            User current = currentUser();
-            if (wo.getAssignedTo() == null || !wo.getAssignedTo().getId().equals(current.getId())) {
-                throw new ApiException(HttpStatus.FORBIDDEN, "Only the assigned technician can update this job");
-            }
+                || toStatus == WorkOrderStatus.COMPLETED)) {
+            requireAssignedTechnicianOrManager(wo);
         }
 
         wo.setStatus(toStatus);
@@ -175,7 +172,9 @@ public class WorkOrderService {
     @Transactional
     public void logPartUsage(Long workOrderId, Long partId, int qty) {
         WorkOrder wo = get(workOrderId);
-        Part part = partRepository.findById(partId)
+        requireAssignedTechnicianOrManager(wo);
+        // Locks the row until this transaction ends, so two people can't both take the last part
+        Part part = partRepository.findByIdForUpdate(partId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Part not found"));
 
         if (part.getStockQty() < qty) {
@@ -195,6 +194,7 @@ public class WorkOrderService {
     @Transactional
     public void logTime(Long workOrderId, int minutes, String note) {
         WorkOrder wo = get(workOrderId);
+        requireAssignedTechnicianOrManager(wo);
         User technician = currentUser();
 
         TimeLog log = new TimeLog();
@@ -251,8 +251,19 @@ public class WorkOrderService {
     }
 
     private String generateCode() {
-        long seq = workOrderRepository.count() + 1;
+        // A database sequence never gives the same number twice, even to two requests at once
+        long seq = workOrderRepository.nextCodeNumber();
         return String.format("WO-%d-%04d", java.time.Year.now().getValue(), seq);
+    }
+
+    private void requireAssignedTechnicianOrManager(WorkOrder wo) {
+        if (currentUserHasAnyRole(Set.of(Role.MANAGER))) {
+            return;
+        }
+        User current = currentUser();
+        if (wo.getAssignedTo() == null || !wo.getAssignedTo().getId().equals(current.getId())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only the assigned technician can update this job");
+        }
     }
 
     private User currentUser() {
